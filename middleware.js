@@ -4,7 +4,7 @@
 //   https://<esta app>/api/sso?t=sso1~persona~vence~dominio~emitido~firma   (HMAC-SHA256 con SSO_SECRET)
 // Aquí se verifica (firma, dominio = esta app, emitido hace < 2 min, no vencido) y se abre la cookie
 // hasta que venza la sesión del portal (12 h). Después, vuelve a pedir el PIN en el portal.
-// Env: SSO_SECRET (el mismo del portal). Kit: blackchicken-app/sso-kit/gate/
+// Env: SSO_SECRET (el mismo del portal). Opcional: PORTAL_CIERRE_TOKEN (lectura del cierre para bc-portal). Kit: blackchicken-app/sso-kit/gate/
 export const config = { matcher: '/((?!favicon.ico).*)' };
 
 const PORTAL = 'https://app.blackchicken.tech/';
@@ -39,6 +39,13 @@ export default async function middleware(request) {
       'Set-Cookie': `${COOKIE}=${persona}~${hasta}~${firma}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.floor((hasta - ahora) / 1000)}`,
     } });
   }
+
+  // 1b) Lectura de máquina: el refresco de portal.blackchicken.tech lee los cierres de
+  // esta página. Pasa solo un GET a la página principal con el token PORTAL_CIERRE_TOKEN
+  // en la cabecera x-portal-token. Sin la variable configurada, este camino no existe.
+  const lector = process.env.PORTAL_CIERRE_TOKEN || '';
+  if (lector.length >= 24 && request.method === 'GET' && url.pathname === '/'
+      && igual(request.headers.get('x-portal-token') || '', lector)) return; // sigue
 
   // 2) Todo lo demás exige la cookie vigente de ESTA app
   const c = (request.headers.get('cookie') || '').split(/; */).find((x) => x.startsWith(COOKIE + '='));

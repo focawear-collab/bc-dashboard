@@ -97,12 +97,15 @@ tr.sel td{background:#222}
 
 <section id="s-resumen" class="on">
   <div id="avisoMes"></div>
+  <h2 id="tLecturaR">Lectura del mes</h2>
+  <div class="card" id="lecturaR" style="font-size:15px;line-height:1.6"></div>
   <h2 id="tConsol">Los dos locales</h2>
   <div class="tiles" id="tilesConsol"></div>
   <h2>Puntos de atención del mes</h2>
   <div class="alerts" id="alertas"></div>
   <div class="note">Se calculan solos: cada indicador se compara con su promedio de los 6 meses anteriores (aviso desde ±1,5 puntos), con el mismo mes del año anterior, con los últimos 12 meses y con la meta Modelo D.</div>
   <h2>Por local</h2>
+  <div class="note" style="margin:-4px 0 10px">Columna Dato: Verificado = calza con otra fuente (Justo o datos contables). En disputa = dos fuentes dicen cosas distintas. Sin verificar = solo viene del informe mensual. El detalle está en Calidad del dato.</div>
   <div class="grid2" id="cardsLocal"></div>
   <h2>Tendencia</h2>
   <div class="grid2">
@@ -112,8 +115,6 @@ tr.sel td{background:#222}
 </section>
 
 <section id="s-analisis">
-  <h2 id="tLectura">Lectura del mes</h2>
-  <div class="card" id="lectura" style="font-size:15px;line-height:1.6"></div>
   <h2 id="tAnio">El año contra el anterior</h2>
   <div class="card"><div class="scroll"><table id="tAnioT"></table></div><div class="note" id="notaAnio"></div></div>
   <h2>Por qué cambió la ganancia frente al mes anterior</h2>
@@ -181,6 +182,8 @@ tr.sel td{background:#222}
   <div class="tiles" id="tilesCal"></div>
   <h2>Venta de los cierres contra Justo</h2>
   <div class="card"><div class="scroll"><table id="tVerif"></table></div><div class="note" id="notaVerif"></div></div>
+  <h2>Cifras en disputa</h2>
+  <div class="card"><div class="scroll"><table id="tDisp"></table></div></div>
   <h2>De dónde sale cada cifra</h2>
   <div class="card"><div class="scroll"><table id="tOrigen"></table></div></div>
 </section>
@@ -258,6 +261,14 @@ const EERR = {
     notas:'Depreciación simulada e interés del crédito estimado, según el informe. Gastos operacionales incluye tarjeta de crédito. Crédito de BC2: quedan 10 cuotas de $2,6 M.',
   },
 };
+// Cifras en disputa que no se detectan solas. Clave: mes → campo de BASE → motivo.
+const SELLOS = {
+  'Abril 2026':{bc1p:'Dos series: informe original 31,6% e informe de noviembre 23,1%'},
+  'Mayo 2026':{bc1p:'Dos series: informe original 33,4% e informe de noviembre 25,2%'},
+  'Junio 2026':{bc1p:'Dos series: informe original 34,5% e informe de noviembre 26,4%'},
+  'Julio 2026':{bc1p:'Dos series: informe original 30,7% e informe de noviembre 23,8%'},
+  'Agosto 2026':{bc1p:'Dos series: informe original 33,3% e informe de noviembre 24,9%'},
+};
 // De dónde sale cada cierre. Lo que no está aquí viene del informe mensual original.
 const ORIGEN = {
   'Febrero 2026':'Informe mensual · comisión y ganancia BC1 de la serie corregida',
@@ -322,6 +333,8 @@ function alertas(D,i){
       const esMax=serie.length>=6&&x>=Math.max(...serie),esMin=serie.length>=6&&x<=Math.min(...serie);
       if(p6!==null&&x-p6>=UMBRAL)out.push({sev:'bad',t:`<b>${L[loc]} · ${n}:</b> ${f1(x)}%, ${f1(x-p6)} pts sobre su promedio de 6 meses (${f1(p6)}%)${esMax?' y el más alto de los últimos '+serie.length+' meses':''}.`});
       else if(esMax)out.push({sev:'warn',t:`<b>${L[loc]} · ${n}:</b> ${f1(x)}%, el más alto de los últimos ${serie.length} meses (promedio 6 meses: ${p6!==null?f1(p6)+'%':'—'}).`});
+      else if(p6!==null&&p6-x>=UMBRAL&&estadoDato(D,i,loc,k).e==='disp'){/* lo cubre el aviso de dato en disputa */}
+      else if(p6!==null&&p6-x>=UMBRAL&&D.slice(Math.max(0,i-6),i).some((_,j)=>estadoDato(D,Math.max(0,i-6)+j,loc,k).e==='disp'))out.push({sev:'warn',t:`<b>${L[loc]} · ${n}:</b> ${f1(x)}%, ${f1(p6-x)} pts bajo su promedio de 6 meses (${f1(p6)}%), pero ese promedio incluye meses con el dato en disputa: no leerlo como mejora todavía.`});
       else if(p6!==null&&p6-x>=UMBRAL)out.push({sev:'ok',t:`<b>${L[loc]} · ${n}:</b> ${f1(x)}%, ${f1(p6-x)} pts bajo su promedio de 6 meses (${f1(p6)}%)${esMin?' y el más bajo de los últimos '+serie.length+' meses':''}.${k==='c'?' Conviene confirmar el inventario final antes de darlo por bueno.':''}`});
     }
   }
@@ -346,6 +359,20 @@ function contraContable(d,E){
   return[0,1].map(l=>{const x=e[l?'bc2':'bc1'];if(!x)return null;
     return[['Costo de ventas','c',x.costo],['Costo de personal','p',x.personal]].map(([n,k,m])=>{const inf=pct(d,l,k),con=m/x.ventas*100;
       return{n,informe:inf,contable:con,dif:inf===null?null:inf-con,monto:inf===null?null:(inf-con)/100*x.ventas,avisar:inf!==null&&Math.abs(inf-con)>=TOL_CONT};});});
+}
+// ── Qué tan confiable es cada cifra ──
+// ok = verificada contra otra fuente · disp = en disputa · nv = sin verificar (solo viene del informe)
+function estadoDato(D,i,loc,k){
+  const d=D[i],campo='bc'+(loc+1)+k;
+  const man=typeof SELLOS!=='undefined'&&SELLOS[d.mes]&&SELLOS[d.mes][campo];
+  if(man)return{e:'disp',motivo:man};
+  if(k==='v'){const j=typeof JUSTO!=='undefined'?verificacion([d],JUSTO)[0].loc[loc]:null;
+    if(!j)return{e:'nv',motivo:'Sin venta de Justo para comparar'};
+    return j.est==='ok'?{e:'ok',motivo:'Calza con Justo'}:{e:'disp',motivo:`Difiere ${Math.abs(j.dif).toFixed(2).replace('.',',')}% de Justo`};}
+  if(k==='c'||k==='p'){const cc=typeof EERR!=='undefined'?contraContable(d,EERR):null,r=cc&&cc[loc]?cc[loc][k==='c'?0:1]:null;
+    if(!r||r.informe===null)return{e:'nv',motivo:'Solo viene del informe mensual'};
+    return r.avisar?{e:'disp',motivo:`Informe ${r.informe.toFixed(1).replace('.',',')}% y datos contables ${r.contable.toFixed(1).replace('.',',')}%`}:{e:'ok',motivo:'Calza con los datos contables'};}
+  return{e:'nv',motivo:'Solo viene del informe mensual'};
 }
 // ── Análisis ──
 // Año en curso contra los mismos meses del año anterior (solo meses con venta en los dos años).
@@ -438,19 +465,25 @@ function pintarFijos(){
     {label:'BC2',data:DATA.map(d=>m(gan(d,1))),backgroundColor:BLUE,borderRadius:3}]},
     options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{tooltip:{callbacks:{label:tipM}}},scales:{x:ejeX,y:ejeM}}});
   // Tabla completa
+  const mk2=(i,l,k)=>venta(DATA[i],l)!==null&&estadoDato(DATA,i,l,k).e==='disp'?' <span class="down" title="En disputa">!</span>':'';
   const cab='<tr><th>Mes</th><th>Venta BC1</th><th>Costo ventas</th><th>Personal</th><th>Comisión</th><th>Ganancia BC1</th><th>%</th><th>Venta BC2</th><th>Costo ventas</th><th>Personal</th><th>Comisión</th><th>Ganancia BC2</th><th>%</th><th>Venta total</th><th>Ganancia total</th><th>%</th></tr>';
   document.getElementById('tFull').innerHTML=cab+DATA.map((d,i)=>`<tr data-i="${i}" class="num"><td>${d.mes}${NOTAS[d.mes]?' *':''}</td>`+
-    [0,1].map(l=>`<td>${fPeso(venta(d,l))}</td><td>${fP(pct(d,l,'c'))}</td><td>${fP(pct(d,l,'p'))}</td><td>${fP(pct(d,l,'d'))}</td><td>${fPeso(gan(d,l))}</td><td>${fP(ganPct(d,l))}</td>`).join('')+
+    [0,1].map(l=>`<td>${fPeso(venta(d,l))}${mk2(i,l,'v')}</td><td>${fP(pct(d,l,'c'))}${mk2(i,l,'c')}</td><td>${fP(pct(d,l,'p'))}${mk2(i,l,'p')}</td><td>${fP(pct(d,l,'d'))}</td><td>${fPeso(gan(d,l))}</td><td>${fP(ganPct(d,l))}</td>`).join('')+
     `<td>${fPeso(venta(d,2))}</td><td>${fPeso(gan(d,2))}</td><td>${fP(ganPct(d,2))}</td></tr>`).join('');
   pintarCalidad();
-  document.getElementById('notaTabla').innerHTML='Venta con IVA. Ganancia % sobre venta con IVA. Costo de personal sobre venta neta de IVA, como en el informe. '+
+  document.getElementById('notaTabla').innerHTML='<span class="down">!</span> = cifra en disputa (ver Calidad del dato). Venta con IVA. Ganancia % sobre venta con IVA. Costo de personal sobre venta neta de IVA, como en el informe. '+
     (Object.keys(NOTAS).length?'* '+Object.values(NOTAS).join(' '):'')+' Los cierres se cargan en el código (ver README): ya no se guardan meses en el navegador.';
 }
 
+const SELLO={ok:['ok','✔ Verificado'],disp:['bad','! En disputa'],nv:['','○ Sin verificar']};
+function sello(s){const[c,t]=SELLO[s.e];return`<span class="st ${c}" title="${String(s.motivo).replace(/"/g,'&quot;')}">${t}</span>`;}
 function pintarMes(){
   const i=SEL,d=DATA[i],p=partes(d),ia=idxAnt(DATA,i),iy=idxAnio(DATA,i);
   document.getElementById('avisoMes').innerHTML=NOTAS[d.mes]?`<div class="aviso">${NOTAS[d.mes]}</div>`:'';
+  document.getElementById('tLecturaR').textContent='Lectura de '+d.mes.toLowerCase();
+  document.getElementById('lecturaR').innerHTML=lecturaHTML(i);
   document.getElementById('tConsol').textContent='Los dos locales · '+d.mes;
+  const ee=EERR[d.mes];
   const vt=venta(d,2),gt=gan(d,2),mt=meta(DATA,i,2);
   const delAnio=DATA.filter((x,j)=>j<=i&&partes(x).y===p.y);
   const vY=delAnio.reduce((a,x)=>a+venta(x,2),0),gY=delAnio.reduce((a,x)=>a+gan(x,2),0);
@@ -459,7 +492,8 @@ function pintarMes(){
     tile('Venta del mes (con IVA)',fM(vt),`${delta(ia>=0?varPct(vt,venta(DATA[ia],2)):null,'%',1)} vs mes anterior`)+
     tile('Vs mismo mes año anterior',iy>=0?delta(varPct(vt,venta(DATA[iy],2)),'%',1):'—',iy>=0?`${DATA[iy].mes}: ${fM(venta(DATA[iy],2))}`:'Sin dato del año anterior')+
     tile('Meta Modelo D',mt!==null?fP(vt/mt*100):'—',mt!==null?`Meta ${fM(mt)} · ${vt>=mt?'cumplida':'faltaron '+fM(mt-vt)}`:'Sin base para calcular')+
-    tile('Ganancia del mes',fM(gt),`${fP(ganPct(d,2))} de la venta · ${delta(ia>=0?ganPct(d,2)-ganPct(DATA[ia],2):null,' pts',1)}`)+
+    tile('Resultado del negocio (EBITDA)',ee?'$'+f1(ee.puente.ebitda)+' M':'—',ee?`${f1(ee.puente.ebitda/(ee.bc1.ventas+ee.bc2.ventas)*100)}% de la venta neta`:'Sin datos contables este mes')+
+    tile('Ganancia del informe (caja)',fM(gt),`${fP(ganPct(d,2))} de la venta · ${delta(ia>=0?ganPct(d,2)-ganPct(DATA[ia],2):null,' pts',1)}`)+
     tile(`Venta acumulada ${p.y}`,fM(vY),`${delAnio.length} ${delAnio.length===1?'mes':'meses'}`)+
     tile(`Ganancia acumulada ${p.y}`,fM(gY),`${fP(gY/vY*100)} de la venta`);
   // Avisos
@@ -469,13 +503,14 @@ function pintarMes(){
   document.getElementById('cardsLocal').innerHTML=[0,1].map(l=>{
     if(venta(d,l)===null)return`<div class="card"><h3>${l?'BC2':'BC1'}</h3><div class="sub">Sin venta este mes</div></div>`;
     const m=meta(DATA,i,l),v=venta(d,l);
-    const fila=(n,fn,bueno)=>{const x=fn(d),p6=prom6(DATA,i,fn),ya=iy>=0?fn(DATA[iy]):null;
+    const fila=(n,fn,bueno,k)=>{const x=fn(d),p6=prom6(DATA,i,fn),ya=iy>=0?fn(DATA[iy]):null;
       let st='';if(x!==null&&p6!==null){const df=(x-p6)*bueno;st=df<=-UMBRAL?'<span class="st bad">▼ Atención</span>':df>=UMBRAL?'<span class="st ok">▲ Bien</span>':'<span class="st">En línea</span>';}
-      return`<tr class="num"><td>${n}</td><td><b style="color:var(--title)">${fP(x)}</b></td><td>${fP(p6)}</td><td>${delta(x!==null&&p6!==null?x-p6:null,' pts',bueno)}</td><td>${fP(ya)}</td><td>${st}</td></tr>`;};
+      if(k&&estadoDato(DATA,i,l,k).e==='disp')st='<span class="st">En suspenso</span>';
+      return`<tr class="num"><td>${n}</td><td><b style="color:var(--title)">${fP(x)}</b></td><td>${fP(p6)}</td><td>${delta(x!==null&&p6!==null?x-p6:null,' pts',bueno)}</td><td>${fP(ya)}</td><td>${st}</td><td>${k?sello(estadoDato(DATA,i,l,k)):sello({e:'nv',motivo:'Solo viene del informe mensual'})}</td></tr>`;};
     return`<div class="card"><h3><span class="dot" style="background:${l?BLUE:GOLD}"></span>${l?'BC2':'BC1'}</h3>
-      <div class="sub">Venta ${fM(v)} · ${delta(ia>=0?varPct(v,venta(DATA[ia],l)):null,'%',1)} vs mes anterior · ${delta(iy>=0?varPct(v,venta(DATA[iy],l)):null,'%',1)} vs año anterior · meta ${m!==null?fP(v/m*100):'—'} · ganancia ${fM(gan(d,l))}</div>
-      <div class="scroll"><table><tr><th>Indicador</th><th>Mes</th><th>Prom. 6 meses</th><th>Diferencia</th><th>Año anterior</th><th>Estado</th></tr>
-      ${fila('Ganancia % de la venta',r=>ganPct(r,l),1)}${fila('Costo de ventas',r=>pct(r,l,'c'),-1)}${fila('Costo de personal',r=>pct(r,l,'p'),-1)}${fila('Comisión plataformas',r=>pct(r,l,'d'),-1)}
+      <div class="sub">Venta ${fM(v)} ${sello(estadoDato(DATA,i,l,'v'))} · ${delta(ia>=0?varPct(v,venta(DATA[ia],l)):null,'%',1)} vs mes anterior · ${delta(iy>=0?varPct(v,venta(DATA[iy],l)):null,'%',1)} vs año anterior · meta ${m!==null?fP(v/m*100):'—'} · ganancia ${fM(gan(d,l))}</div>
+      <div class="scroll"><table><tr><th>Indicador</th><th>Mes</th><th>Prom. 6 meses</th><th>Diferencia</th><th>Año anterior</th><th>Estado</th><th>Dato</th></tr>
+      ${fila('Ganancia % de la venta',r=>ganPct(r,l),1)}${fila('Costo de ventas',r=>pct(r,l,'c'),-1,'c')}${fila('Costo de personal',r=>pct(r,l,'p'),-1,'p')}${fila('Comisión plataformas',r=>pct(r,l,'d'),-1,'d')}
       </table></div></div>`;}).join('');
   // Año contra año
   const m=x=>x===null?null:+(x/1e6).toFixed(2);
@@ -519,6 +554,10 @@ function pintarCalidad(){
   document.getElementById('tVerif').innerHTML='<tr><th>Mes</th><th>BC1 cierre</th><th>BC1 Justo</th><th>Dif.</th><th>Dif. $</th><th>Estado</th><th>BC2 cierre</th><th>BC2 Justo</th><th>Dif.</th><th>Dif. $</th><th>Estado</th></tr>'+
     [...V].reverse().map(r=>`<tr class="num"><td>${r.mes}</td>${c(r.loc[0])}${c(r.loc[1])}</tr>`).join('');
   document.getElementById('notaVerif').textContent=`Venta de Justo tomada el ${JUSTO.capturado.split('-').reverse().join('-')} desde portal.blackchicken.tech. Calza: hasta ${f1(TOL_OK)}% de diferencia. Revisar: hasta ${TOL_MAX}%. No calza: más de ${TOL_MAX}%.`;
+  const NK={v:'Venta',c:'Costo de ventas',p:'Costo de personal'},dz=[];
+  DATA.forEach((d,i)=>[0,1].forEach(l=>{if(venta(d,l)===null)return;['v','c','p'].forEach(k=>{const s=estadoDato(DATA,i,l,k);if(s.e==='disp')dz.push([d.mes,'BC'+(l+1),NK[k],s.motivo]);});}));
+  document.getElementById('tDisp').innerHTML='<tr><th>Mes</th><th style="text-align:left">Local</th><th style="text-align:left">Dato</th><th style="text-align:left">Por qué</th></tr>'+
+    (dz.length?dz.reverse().map(r=>`<tr><td>${r[0]}</td><td style="text-align:left">${r[1]}</td><td style="text-align:left">${r[2]}</td><td style="text-align:left;white-space:normal">${r[3]}</td></tr>`).join(''):'<tr><td colspan="4" style="text-align:left">Ninguna.</td></tr>');
   const orig=d=>ORIGEN[d.mes]||'Informe mensual original';
   const falta=d=>{const f=[];if(d.bc1c===null)f.push('costo de ventas');if(d.bc1p===null)f.push('personal');if(d.bc1d===null)f.push('comisión');return f.length?'Sin '+f.join(', '):'Completo';};
   document.getElementById('tOrigen').innerHTML='<tr><th>Dato</th><th style="text-align:left">Fuente</th><th style="text-align:left">Cómo se verifica</th></tr>'+
@@ -533,19 +572,26 @@ function pintarCalidad(){
     [...DATA].reverse().map(d=>`<tr><td>${d.mes}</td><td style="text-align:left;white-space:normal">${orig(d)}</td><td style="text-align:left">${falta(d)}</td></tr>`).join('');
 }
 
+function lecturaHTML(i){
+  const d=DATA[i],p=partes(d),ia=idxAnt(DATA,i),iy=idxAnio(DATA,i);
+  const sg=(x,u)=>x===null||x===undefined?'—':(x>0?'+':x<0?'−':'')+f1(Math.abs(x))+u, sM=x=>x===null||x===undefined?'—':(x>0?'+':x<0?'−':'')+'$'+f1(Math.abs(x)/1e6)+' M';
+  const ef=[0,1].map(l=>efectoGanancia(DATA,i,l)).filter(Boolean),eT=ef.reduce((a,e)=>({total:a.total+e.total,volumen:a.volumen+e.volumen,margen:a.margen+e.margen}),{total:0,volumen:0,margen:0});
+  const ya=anioContraAnio(DATA,i,2),op=oportunidades(DATA,i),tx=[],e=EERR[d.mes];
+  tx.push(`<b>Resultado.</b> Venta de ${fM(venta(d,2))}`+(ia>=0?` (${sg(varPct(venta(d,2),venta(DATA[ia],2)),'%')} contra ${DATA[ia].mes.toLowerCase()}`+(iy>=0?`, ${sg(varPct(venta(d,2),venta(DATA[iy],2)),'%')} contra ${DATA[iy].mes.toLowerCase()}`:'')+')':'')+
+    (e?`. El negocio dejó un EBITDA de $${f1(e.puente.ebitda)} M, ${f1(e.puente.ebitda/(e.bc1.ventas+e.bc2.ventas)*100)}% de la venta neta; después de pagar el IVA y la cuota del crédito quedaron ${fM(gan(d,2))} (la ganancia del informe).`:` y ganancia del informe de ${fM(gan(d,2))}, ${fP(ganPct(d,2))} de la venta. Este mes no tiene datos contables: no se puede separar el resultado del negocio de la caja.`));
+  if(ef.length)tx.push(`<b>Qué la movió.</b> La ganancia ${eT.total>=0?'subió':'bajó'} ${fM(Math.abs(eT.total))} frente al mes anterior: ${sM(eT.volumen)} por venta y ${sM(eT.margen)} por margen.`+(eT.volumen>0&&eT.margen<0?' Se vendió más, pero cada peso vendido dejó menos.':eT.volumen<0&&eT.margen>0?' Se vendió menos, pero cada peso vendido dejó más.':''));
+  if(ya)tx.push(`<b>El año.</b> En ${ya.n} ${ya.n===1?'mes comparable':'meses comparables'} de ${p.y} la venta ${ya.dv>=0?'crece':'cae'} ${f1(Math.abs(ya.dv))}% y la ganancia ${ya.dg>=0?'crece':'cae'} ${f1(Math.abs(ya.dg))}% frente a ${p.y-1}: el margen pasó de ${fP(ya.m0)} a ${fP(ya.m1)}.`+(ya.dv>0&&ya.dg<0?` Con el margen de ${p.y-1}, esta venta habría dejado ${fM(ya.v1*ya.m0/100-ya.g1)} más.`:''));
+  if(op.length)tx.push(`<b>Dónde atacar.</b> La mayor diferencia medible es ${op[0].nombre.toLowerCase()} de ${op[0].local}: ${fP(op[0].act)} en los últimos 3 meses contra ${fP(op[0].ref)} en sus 3 mejores meses, unos ${fM(op[0].monto)} al mes. Las ${op.length} diferencias de la pestaña Análisis suman ${fM(op.reduce((a,o)=>a+o.monto,0))} al mes.`);
+  const N={v:'venta',c:'costo de ventas',p:'costo de personal'},disp=[0,1].flatMap(l=>['v','c','p'].map(k=>({l,k,s:estadoDato(DATA,i,l,k)}))).filter(o=>o.s.e==='disp');
+  if(disp.length)tx.push(`<b>Ojo con el dato.</b> ${disp.length===1?'Hay una cifra':'Hay '+disp.length+' cifras'} en disputa este mes: `+disp.map(o=>`${N[o.k]} de BC${o.l+1} (${o.s.motivo.charAt(0).toLowerCase()+o.s.motivo.slice(1)})`).join('; ')+'. Las conclusiones que dependan de ellas quedan en suspenso.');
+  return tx.map(t=>`<p style="margin:0 0 8px">${t}</p>`).join('');
+}
+
 function pintarAnalisis(){
   const i=SEL,d=DATA[i],p=partes(d),ia=idxAnt(DATA,i),iy=idxAnio(DATA,i),L=['BC1','BC2','Los dos'];
   const sg=(x,u)=>x===null||x===undefined?'—':(x>0?'+':x<0?'−':'')+f1(Math.abs(x))+u, sM=x=>x===null||x===undefined?'—':(x>0?'+':x<0?'−':'')+'$'+f1(Math.abs(x)/1e6)+' M';
   const cl=(x,b=1)=>x===null||x===undefined||Math.abs(x)<0.05?'':(x>0)===(b>0)?'up':'down';
-  document.getElementById('tLectura').textContent='Lectura de '+d.mes.toLowerCase();
-  // Lectura
-  const ef=[0,1].map(l=>efectoGanancia(DATA,i,l)).filter(Boolean),eT=ef.reduce((a,e)=>({total:a.total+e.total,volumen:a.volumen+e.volumen,margen:a.margen+e.margen}),{total:0,volumen:0,margen:0});
-  const ya=anioContraAnio(DATA,i,2),op=oportunidades(DATA,i),tx=[];
-  tx.push(`<b>Resultado.</b> Venta de ${fM(venta(d,2))}`+(ia>=0?` (${sg(varPct(venta(d,2),venta(DATA[ia],2)),'%')} contra ${DATA[ia].mes.toLowerCase()}`+(iy>=0?`, ${sg(varPct(venta(d,2),venta(DATA[iy],2)),'%')} contra ${DATA[iy].mes.toLowerCase()}`:'')+')':'')+` y ganancia de ${fM(gan(d,2))}, ${fP(ganPct(d,2))} de la venta.`);
-  if(ef.length)tx.push(`<b>Qué la movió.</b> La ganancia ${eT.total>=0?'subió':'bajó'} ${fM(Math.abs(eT.total))} frente al mes anterior: ${sM(eT.volumen)} por venta y ${sM(eT.margen)} por margen.`+(eT.volumen>0&&eT.margen<0?' Se vendió más, pero cada peso vendido dejó menos.':eT.volumen<0&&eT.margen>0?' Se vendió menos, pero cada peso vendido dejó más.':''));
-  if(ya)tx.push(`<b>El año.</b> En ${ya.n} ${ya.n===1?'mes comparable':'meses comparables'} de ${p.y} la venta ${ya.dv>=0?'crece':'cae'} ${f1(Math.abs(ya.dv))}% y la ganancia ${ya.dg>=0?'crece':'cae'} ${f1(Math.abs(ya.dg))}% frente a ${p.y-1}: el margen pasó de ${fP(ya.m0)} a ${fP(ya.m1)}.`+(ya.dv>0&&ya.dg<0?` Con el margen de ${p.y-1}, esta venta habría dejado ${fM(ya.v1*ya.m0/100-ya.g1)} más.`:''));
-  if(op.length)tx.push(`<b>Dónde atacar.</b> La mayor diferencia medible es ${op[0].nombre.toLowerCase()} de ${op[0].local}: ${fP(op[0].act)} en los últimos 3 meses contra ${fP(op[0].ref)} en sus 3 mejores meses, unos ${fM(op[0].monto)} al mes. Las ${op.length} diferencias de la tabla suman ${fM(op.reduce((a,o)=>a+o.monto,0))} al mes.`);
-  document.getElementById('lectura').innerHTML=tx.map(t=>`<p style="margin:0 0 8px">${t}</p>`).join('');
+  const op=oportunidades(DATA,i),ef=[0,1].map(l=>efectoGanancia(DATA,i,l)).filter(Boolean),eT=ef.reduce((a,e)=>({total:a.total+e.total,volumen:a.volumen+e.volumen,margen:a.margen+e.margen}),{total:0,volumen:0,margen:0});
   // Año contra año
   document.getElementById('tAnio').textContent=`${p.y} contra ${p.y-1} · mismos meses`;
   document.getElementById('tAnioT').innerHTML=`<tr><th>Local</th><th>Meses</th><th>Venta ${p.y-1}</th><th>Venta ${p.y}</th><th>Var.</th><th>Ganancia ${p.y-1}</th><th>Ganancia ${p.y}</th><th>Var.</th><th>Margen ${p.y-1}</th><th>Margen ${p.y}</th><th>Dif.</th></tr>`+

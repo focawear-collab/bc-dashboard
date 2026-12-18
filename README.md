@@ -1,4 +1,8 @@
-# bc-dashboard · Dashboard Financiero
+# bc-dashboard · Dashboard Financiero (retirado)
+
+**Desde el 18-dic-2026 este módulo vive dentro de portal.blackchicken.tech** (pestañas Portada y Cierre mensual, repo `bc-portal`, datos en `api/_cierres.js`). finanzas.blackchicken.tech redirige al portal (`vercel.json`). Lo que sigue queda como archivo; los cierres ya no se cargan acá.
+
+---
 
 finanzas.blackchicken.tech — cierres mensuales de BC1 y BC2. Se entra desde BlackChicken APP con el PIN personal (`middleware.js`).
 

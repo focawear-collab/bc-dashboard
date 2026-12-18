@@ -514,6 +514,10 @@ const BASE = [
   {mes:'Agosto 2026',   bc1v:167098278,bc2v:58083518, bc1c:29.10,bc2c:27.35,bc1g:24618476,bc2g:3411592, bc1p:33.27,bc2p:33.13,bc1d:13.74,bc2d:5.60,bc1r:null,bc2r:null},
   {mes:'Septiembre 2026',bc1v:142122712,bc2v:56010499, bc1c:27.46,bc2c:26.24,bc1g:6954005, bc2g:4317770, bc1p:29.79,bc2p:36.37,bc1d:15.50,bc2d:5.82,bc1r:null,bc2r:null},
   {mes:'Octubre 2026',  bc1v:161487681,bc2v:60369219, bc1c:31.01,bc2c:26.50,bc1g:15986470,bc2g:9580033, bc1p:26.83,bc2p:33.71,bc1d:14.03,bc2d:5.72,bc1r:null,bc2r:null},
+  // Nov 2026 cargado el 18-dic-2026 desde "Resumen mensual noviembre 2026" (PDF).
+  // El resumen viene redondeado a $0,1M y a un decimal: reemplazar por los valores
+  // exactos cuando esté el informe original.
+  {mes:'Noviembre 2026',bc1v:169900000,bc2v:61600000, bc1c:29.20,bc2c:22.80,bc1g:15700000,bc2g:7000000, bc1p:26.20,bc2p:33.80,bc1d:14.50,bc2d:5.80,bc1r:null,bc2r:null},
 ];
 const BASE_MESES = BASE.map(d=>d.mes);
 const SK = 'bc_months_v2';

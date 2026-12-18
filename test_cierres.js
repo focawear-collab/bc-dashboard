@@ -10,8 +10,10 @@ const justo = html.match(/const JUSTO = \{[\s\S]*?\n\};/);
 assert(justo, 'No se encontró const JUSTO (venta de Justo para verificar los cierres)');
 const eerr = html.match(/const EERR = \{[\s\S]*?\n\};/);
 assert(eerr, 'No se encontró const EERR (estado de resultados)');
-const { BASE, JUSTO, EERR, f } = new Function(base[0] + justo[0] + eerr[0] + calc[1] +
-  ';return {BASE, JUSTO, EERR, f:{contraContable,partes,venta,gan,ganPct,pct,meta,prom6,alertas,idxAnio,verificacion,anioContraAnio,efectoGanancia,oportunidades,buenosMalos,TOL_MAX}};')();
+const sellos = html.match(/const SELLOS = \{[\s\S]*?\n\};/);
+assert(sellos, 'No se encontró const SELLOS (cifras en disputa)');
+const { BASE, JUSTO, EERR, SELLOS, f } = new Function(base[0] + justo[0] + eerr[0] + sellos[0] + calc[1] +
+  ';return {BASE, JUSTO, EERR, SELLOS, f:{estadoDato,contraContable,partes,venta,gan,ganPct,pct,meta,prom6,alertas,idxAnio,verificacion,anioContraAnio,efectoGanancia,oportunidades,buenosMalos,TOL_MAX}};')();
 
 let n = 0; const ok = (c, m) => { assert(c, m); n++; };
 const CAMPOS = ['mes','bc1v','bc2v','bc1c','bc2c','bc1g','bc2g','bc1p','bc2p','bc1d','bc2d','bc1r','bc2r'];
@@ -67,5 +69,16 @@ for (const [mes, e] of Object.entries(EERR)) {
   ok(Math.abs(p.ganancia - (d.bc1g + d.bc2g) / 1e6) <= 0.15, `EERR ${mes}: la ganancia del puente no calza con la del cierre`);
   ok(Array.isArray(f.contraContable(d, EERR)), 'contraContable falla');
 }
+// Sellos: cada mes y campo declarado debe existir, y estadoDato no debe fallar en ningún mes
+for (const [mes, campos] of Object.entries(SELLOS)) {
+  const d = BASE.find((x) => x.mes === mes); ok(d, `SELLOS: ${mes} no existe en BASE`);
+  Object.keys(campos).forEach((c) => ok(c in d, `SELLOS ${mes}: el campo ${c} no existe`));
+}
+BASE.forEach((_, j) => [0, 1].forEach((l) => ['v', 'c', 'p', 'd'].forEach((k) => ok(['ok', 'disp', 'nv'].includes(f.estadoDato(BASE, j, l, k).e), 'estadoDato falla'))));
+const iE = BASE.findIndex((d) => d.mes === 'Enero 2026'), iN = BASE.findIndex((d) => d.mes === 'Noviembre 2026');
+ok(f.estadoDato(BASE, iE, 0, 'v').e === 'disp', 'BC1 enero 2026 debe quedar en disputa (venta vs Justo)');
+ok(f.estadoDato(BASE, iN, 1, 'c').e === 'disp', 'BC2 noviembre 2026: costo de ventas debe quedar en disputa (informe vs contable)');
+ok(f.estadoDato(BASE, iN, 1, 'v').e === 'ok', 'BC2 noviembre 2026: venta verificada');
+ok(!f.alertas(BASE, iN).some((a) => a.sev === 'ok' && /BC2 · costo de ventas/.test(a.t)), 'Un dato en disputa no puede salir como aviso bueno');
 ok(!/localStorage/.test(html.replace(/\/\/.*$/gm, '')), 'No se guardan meses en el navegador');
 console.log(`OK — ${BASE.length} meses (${BASE[0].mes} a ${BASE[BASE.length - 1].mes}), ${n} controles`);

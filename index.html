@@ -88,6 +88,7 @@ tr.sel td{background:#222}
   <button data-s="analisis">Análisis</button>
   <button data-s="ventas">Ventas</button>
   <button data-s="ganancia">Ganancia</button>
+  <button data-s="resultados">Resultados</button>
   <button data-s="costos">Costos</button>
   <button data-s="tabla">Tabla</button>
   <button data-s="calidad">Calidad del dato</button>
@@ -151,6 +152,11 @@ tr.sel td{background:#222}
     <div class="card"><h3>BC2</h3><div class="sub">Gastos, comisión de plataformas y ganancia</div><div class="scroll"><table id="tD2"></table></div></div>
   </div>
   <div class="note">Gastos = 100 − comisión − ganancia. En los meses sin comisión cargada (2025) la comisión va dentro de gastos.</div>
+</section>
+
+<section id="s-resultados">
+  <h2 id="tRes">Estado de resultados</h2>
+  <div id="resCuerpo"></div>
 </section>
 
 <section id="s-costos">
@@ -226,7 +232,7 @@ const BASE = [
 
 // Avisos por mes que se muestran en pantalla (dato provisorio, etc.).
 const NOTAS = {
-  'Noviembre 2026': 'Noviembre 2026 está cargado con los valores redondeados del resumen mensual ($0,1 M y un decimal). Se reemplazan por los exactos cuando esté el informe original.',
+  'Noviembre 2026': 'Noviembre 2026 está cargado con los valores del resumen mensual con datos contables, que vienen redondeados a $0,1 M y a un decimal (el informe no trae los pesos exactos).',
 };
 
 // Venta por local según Justo (ventas del POS y delivery, con IVA), tomada del
@@ -241,11 +247,22 @@ const JUSTO = {
     'Septiembre 2026':[142092812,56010499],'Octubre 2026':[161522381,60369219],'Noviembre 2026':[169858735,61565968],
   },
 };
+// Estado de resultados del informe con datos contables, neto de IVA, en millones de
+// pesos tal como vienen en el informe. Un mes sin fila aquí no tiene datos contables.
+// puente: de la ganancia del informe al EBITDA (total de los dos locales).
+const EERR = {
+  'Noviembre 2026':{
+    bc1:{ventas:142.8,comision:22.1,costo:40.2,personal:37.9,arriendo:2.8,gastos:19.3,ebitda:20.5,depreciacion:1.0,interes:0},
+    bc2:{ventas:51.7,comision:3.0,costo:13.6,personal:17.5,arriendo:2.2,gastos:4.5,ebitda:11.0,depreciacion:0.7,interes:0.4},
+    puente:{ganancia:22.8,f29:22.6,credito:2.6,iva:-16.5,ebitda:31.5},
+    notas:'Depreciación simulada e interés del crédito estimado, según el informe. Gastos operacionales incluye tarjeta de crédito. Crédito de BC2: quedan 10 cuotas de $2,6 M.',
+  },
+};
 // De dónde sale cada cierre. Lo que no está aquí viene del informe mensual original.
 const ORIGEN = {
   'Febrero 2026':'Informe mensual · comisión y ganancia BC1 de la serie corregida',
   'Septiembre 2026':'Informe mensual · comisión y ganancia BC1 de la serie corregida',
-  'Noviembre 2026':'Resumen mensual redondeado ($0,1 M y un decimal) — provisorio',
+  'Noviembre 2026':'Resumen mensual con datos contables · redondeado a $0,1 M y un decimal',
 };
 
 /*CALC*/
@@ -308,6 +325,8 @@ function alertas(D,i){
       else if(p6!==null&&p6-x>=UMBRAL)out.push({sev:'ok',t:`<b>${L[loc]} · ${n}:</b> ${f1(x)}%, ${f1(p6-x)} pts bajo su promedio de 6 meses (${f1(p6)}%)${esMin?' y el más bajo de los últimos '+serie.length+' meses':''}.${k==='c'?' Conviene confirmar el inventario final antes de darlo por bueno.':''}`});
     }
   }
+  const cc=typeof EERR!=='undefined'?contraContable(d,EERR):null;
+  if(cc)cc.forEach((filas,loc)=>(filas||[]).filter(r=>r.avisar).forEach(r=>out.push({sev:'warn',t:`<b>${L[loc]} · ${r.n.toLowerCase()}:</b> el informe dice ${f1(r.informe)}% y los datos contables ${f1(r.contable)}% (${f1(Math.abs(r.dif))} pts, $${f1(Math.abs(r.monto))} M). Hay que aclarar cuál vale antes de sacar conclusiones.`})));
   const ord={bad:0,warn:1,ok:2};
   return out.sort((a,b)=>ord[a.sev]-ord[b.sev]);
 }
@@ -318,6 +337,15 @@ function verificacion(D,J){
     const loc=[0,1].map(l=>{const v=venta(d,l);if(!j||v===null||!j[l])return null;
       const dif=(v/j[l]-1)*100,a=Math.abs(dif);return{cierre:v,justo:j[l],dif,monto:v-j[l],est:a<=TOL_OK?'ok':a<=TOL_MAX?'warn':'bad'};});
     return{mes:d.mes,con:!!j,loc};});
+}
+// ── Informe mensual contra datos contables ──
+// Compara los % del informe (BASE) con los del estado de resultados del mismo mes.
+const TOL_CONT=1; // puntos de diferencia para avisar
+function contraContable(d,E){
+  const e=E[d.mes];if(!e)return null;
+  return[0,1].map(l=>{const x=e[l?'bc2':'bc1'];if(!x)return null;
+    return[['Costo de ventas','c',x.costo],['Costo de personal','p',x.personal]].map(([n,k,m])=>{const inf=pct(d,l,k),con=m/x.ventas*100;
+      return{n,informe:inf,contable:con,dif:inf===null?null:inf-con,monto:inf===null?null:(inf-con)/100*x.ventas,avisar:inf!==null&&Math.abs(inf-con)>=TOL_CONT};});});
 }
 // ── Análisis ──
 // Año en curso contra los mismos meses del año anterior (solo meses con venta en los dos años).
@@ -498,7 +526,8 @@ function pintarCalidad(){
      ['Costo de ventas','Informe mensual: inventario inicial + compras − inventario final','No se puede verificar desde aquí: depende del conteo de inventario de cierre de mes'],
      ['Costo de personal','Informe mensual: (sueldos + Previred) ÷ venta neta','No se puede verificar desde aquí. BC1 abril–agosto 2026 tiene dos series; se usa la de los informes originales'],
      ['Comisión de plataformas','Informe mensual; cargada desde enero 2026','No se puede verificar desde aquí'],
-     ['Ganancia','Informe mensual','Solo consistencia: gastos + comisión + ganancia = 100 de la venta']]
+     ['Ganancia','Informe mensual','Solo consistencia: gastos + comisión + ganancia = 100 de la venta'],
+     ['Estado de resultados (EBITDA)','Informe con datos contables; cargado desde noviembre 2026','Contra los % del informe del mismo mes (pestaña Resultados)']]
     .map(r=>`<tr><td>${r[0]}</td><td style="text-align:left;white-space:normal">${r[1]}</td><td style="text-align:left;white-space:normal">${r[2]}</td></tr>`).join('')+
     '<tr><th>Mes</th><th style="text-align:left">Origen del cierre</th><th style="text-align:left">Datos</th></tr>'+
     [...DATA].reverse().map(d=>`<tr><td>${d.mes}</td><td style="text-align:left;white-space:normal">${orig(d)}</td><td style="text-align:left">${falta(d)}</td></tr>`).join('');
@@ -544,6 +573,41 @@ function pintarAnalisis(){
     [['Costo de ventas','c'],['Costo de personal','p'],['Comisión de plataformas','d']].map(([n,k])=>`<tr class="num"><td>${n}</td>`+[0,1].map(l=>{const b=basePeso(d,l,k);return b===null?'<td>—</td><td>—</td>':`<td>${fM(b/100)}</td><td>${fM(b/100*12)}</td>`;}).join('')+'</tr>').join('');
 }
 
+function pintarResultados(){
+  const d=DATA[SEL],e=EERR[d.mes],el=document.getElementById('resCuerpo');
+  document.getElementById('tRes').textContent='Estado de resultados · '+d.mes;
+  if(!e){const con=Object.keys(EERR);el.innerHTML=`<div class="card">Este mes no tiene datos contables cargados.${con.length?' Meses con estado de resultados: '+con.join(', ')+'.':''}</div>`;return;}
+  const T={};for(const k of Object.keys(e.bc1))T[k]=e.bc1[k]+e.bc2[k];
+  const cols=[e.bc1,e.bc2,T],m=x=>f1(x), pc=(x,c)=>f1(x/c.ventas*100)+'%';
+  const mb=c=>c.ventas-c.comision-c.costo, ebit=c=>c.ebitda-c.depreciacion, rai=c=>ebit(c)-c.interes;
+  const fila=(n,fn,neg,fuerte)=>`<tr class="num"><td>${fuerte?'<b style="color:var(--title)">'+n+'</b>':n}</td>`+cols.map(c=>{const v=fn(c);return`<td>${fuerte?'<b style="color:var(--title)">':''}${neg&&v?'−':''}${m(v)}${fuerte?'</b>':''}</td><td>${neg&&v?'−':''}${pc(v,c)}</td>`;}).join('')+'</tr>';
+  const pu=e.puente,tile=(l,v,s)=>`<div class="tile"><div class="l">${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`;
+  const cc=contraContable(d,EERR);
+  el.innerHTML=`<div class="tiles">`+
+    tile('EBITDA',`$${m(T.ebitda)} M`,`${pc(T.ebitda,T)} de la venta neta`)+
+    tile('EBITDA BC1',`$${m(e.bc1.ebitda)} M`,`${pc(e.bc1.ebitda,e.bc1)} de su venta neta`)+
+    tile('EBITDA BC2',`$${m(e.bc2.ebitda)} M`,`${pc(e.bc2.ebitda,e.bc2)} de su venta neta`)+
+    tile('Ganancia del informe',`$${m(pu.ganancia)} M`,'Después de pagar IVA y cuota del crédito')+`</div>
+  <h2>Por local · neto de IVA, en millones de pesos</h2>
+  <div class="card"><div class="scroll"><table><tr><th></th><th>BC1</th><th>%</th><th>BC2</th><th>%</th><th>Total</th><th>%</th></tr>
+    ${fila('Ventas netas',c=>c.ventas,0,1)}${fila('Comisión y envío',c=>c.comision,1)}${fila('Costo de ventas',c=>c.costo,1)}${fila('Margen bruto',mb,0,1)}
+    ${fila('Personal',c=>c.personal,1)}${fila('Arriendo',c=>c.arriendo,1)}${fila('Gastos operacionales',c=>c.gastos,1)}${fila('EBITDA',c=>c.ebitda,0,1)}
+    ${fila('Depreciación',c=>c.depreciacion,1)}${fila('Resultado operacional',ebit,0,1)}${fila('Interés del crédito',c=>c.interes,1)}${fila('Resultado antes de impuestos',rai,0,1)}
+  </table></div><div class="note">${e.notas||''} Margen bruto y resultados se calculan con las cifras redondeadas del informe: pueden diferir en $0,1 M.</div></div>
+  <h2>De la ganancia del informe al EBITDA</h2>
+  <div class="card"><div class="scroll"><table>
+    <tr class="num"><td>Ganancia del informe</td><td>${m(pu.ganancia)}</td></tr>
+    <tr class="num"><td>+ Pago de IVA (F29)</td><td>${m(pu.f29)}</td></tr>
+    <tr class="num"><td>+ Cuota del crédito</td><td>${m(pu.credito)}</td></tr>
+    <tr class="num"><td>− IVA de ventas y compras</td><td>−${m(Math.abs(pu.iva))}</td></tr>
+    <tr class="num"><td><b style="color:var(--title)">EBITDA</b></td><td><b style="color:var(--title)">${m(pu.ebitda)}</b></td></tr>
+  </table></div><div class="note">La "ganancia" de las otras pestañas es la del informe: lo que queda después de pagar el IVA del mes y la cuota del crédito. El EBITDA mide el resultado del negocio antes de esos pagos, sobre venta neta.</div></div>
+  <h2>Informe mensual contra datos contables</h2>
+  <div class="card"><div class="scroll"><table><tr><th>Indicador</th><th>Informe</th><th>Datos contables</th><th>Diferencia</th><th>En pesos</th><th>Estado</th></tr>
+    ${cc.map((fs,l)=>fs.map(r=>`<tr class="num"><td><span class="dot" style="background:${l?BLUE:GOLD}"></span>${l?'BC2':'BC1'} · ${r.n}</td><td>${fP(r.informe)}</td><td>${fP(r.contable)}</td><td>${r.dif===null?'—':(r.dif>0?'+':'−')+f1(Math.abs(r.dif))+' pts'}</td><td>${r.monto===null?'—':(r.monto>0?'+':'−')+'$'+f1(Math.abs(r.monto))+' M'}</td><td>${r.avisar?'<span class="st warn">● Revisar</span>':'<span class="st ok">▲ Calza</span>'}</td></tr>`).join('')).join('')}
+  </table></div><div class="note">Los dos porcentajes son sobre venta neta. Diferencias de ${TOL_CONT} punto o más quedan para revisar.</div></div>`;
+}
+
 function exportCSV(){
   const h=['Mes','Venta BC1 (con IVA)','Costo ventas BC1 %','Personal BC1 %','Comision BC1 %','Ganancia BC1','Ganancia BC1 %','Venta BC2 (con IVA)','Costo ventas BC2 %','Personal BC2 %','Comision BC2 %','Ganancia BC2','Ganancia BC2 %','Venta total','Ganancia total','Ganancia total %'];
   const n=x=>x===null||x===undefined?'':(Math.round(x*100)/100);
@@ -556,7 +620,7 @@ function exportCSV(){
 const sel=document.getElementById('selMes');
 sel.innerHTML=DATA.map((d,i)=>`<option value="${i}">${d.mes}</option>`).reverse().join('');
 sel.value=String(SEL);
-sel.addEventListener('change',()=>{SEL=Number(sel.value);pintarMes();pintarAnalisis();});
+sel.addEventListener('change',()=>{SEL=Number(sel.value);pintarMes();pintarAnalisis();pintarResultados();});
 function irA(id){
   const b=document.querySelector('nav button[data-s="'+id+'"]');if(!b)return;
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
@@ -567,7 +631,7 @@ document.getElementById('nav').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   irA(b.dataset.s);try{history.replaceState(null,'','#'+b.dataset.s);}catch(x){}
 });
-try{pintarFijos();pintarMes();pintarAnalisis();if(location.hash)irA(location.hash.slice(1));}catch(e){document.querySelector('main').insertAdjacentHTML('afterbegin','<div class="aviso">No se pudo dibujar el dashboard: '+String(e.message).replace(/</g,'&lt;')+'</div>');console.error(e);}
+try{pintarFijos();pintarMes();pintarAnalisis();pintarResultados();if(location.hash)irA(location.hash.slice(1));}catch(e){document.querySelector('main').insertAdjacentHTML('afterbegin','<div class="aviso">No se pudo dibujar el dashboard: '+String(e.message).replace(/</g,'&lt;')+'</div>');console.error(e);}
 </script>
 <!-- BC-HOME v2: el logo de BlackChicken vuelve al portal (app.blackchicken.tech). No editar a mano. -->
 <script>

@@ -10,7 +10,8 @@ finanzas.blackchicken.tech — cierres mensuales de BC1 y BC2. Se entra desde Bl
    - `bc1d` / `bc2d`: comisión de plataformas, % de la venta.
    - `bc1g` / `bc2g`: ganancia en pesos.
 2. Agregar la venta de Justo del mes en `JUSTO.meses` (`[BC1, BC2]`, con IVA; sale del portal). El control falla si falta o si difiere más de 3% del cierre.
-3. Si el dato es provisorio, anotarlo en `NOTAS` (se muestra como aviso en pantalla).
+3. Si el informe trae estado de resultados (datos contables), cargarlo en `EERR` en millones de pesos, tal como viene. El control revisa que las líneas sumen el EBITDA y que el puente cierre.
+3b. Si el dato es provisorio, anotarlo en `NOTAS` (se muestra como aviso en pantalla).
 4. Correr `node test_cierres.js`. Si pasa, publicar.
 
 `const BASE` es la única fuente de los cierres: portal.blackchicken.tech lo lee desde esta página (cabecera `x-portal-token`). No cambiar el nombre ni la forma de las filas.

@@ -85,10 +85,12 @@ tr.sel td{background:#222}
 </header>
 <nav id="nav">
   <button class="on" data-s="resumen">Resumen</button>
+  <button data-s="analisis">Análisis</button>
   <button data-s="ventas">Ventas</button>
   <button data-s="ganancia">Ganancia</button>
   <button data-s="costos">Costos</button>
   <button data-s="tabla">Tabla</button>
+  <button data-s="calidad">Calidad del dato</button>
 </nav>
 <main>
 
@@ -106,6 +108,24 @@ tr.sel td{background:#222}
     <div class="card"><h3>Venta mensual</h3><div class="sub">Millones de pesos, con IVA · BC1 + BC2</div><div class="chart"><canvas id="cVenta"></canvas></div></div>
     <div class="card"><h3>Ganancia % de la venta</h3><div class="sub">Sobre venta con IVA, igual que el informe mensual</div><div class="chart"><canvas id="cGanPct"></canvas></div></div>
   </div>
+</section>
+
+<section id="s-analisis">
+  <h2 id="tLectura">Lectura del mes</h2>
+  <div class="card" id="lectura" style="font-size:15px;line-height:1.6"></div>
+  <h2 id="tAnio">El año contra el anterior</h2>
+  <div class="card"><div class="scroll"><table id="tAnioT"></table></div><div class="note" id="notaAnio"></div></div>
+  <h2>Por qué cambió la ganancia frente al mes anterior</h2>
+  <div class="card"><div class="scroll"><table id="tEfecto"></table></div>
+  <div class="note">Por venta: lo que habría cambiado la ganancia si el margen del mes anterior se mantenía. Por margen: lo que se ganó o perdió porque cada peso vendido dejó más o menos.</div></div>
+  <h2>Dónde está la plata</h2>
+  <div class="card"><div class="scroll"><table id="tOport"></table></div>
+  <div class="note">Cada fila compara el promedio de los últimos 3 meses con el promedio de los 3 mejores meses del mismo local en los últimos 12: es un nivel que el local ya logró, no una meta externa. El monto es lo que vale esa diferencia en un mes como el elegido (costo de ventas y personal sobre venta neta; comisión sobre venta con IVA).</div></div>
+  <h2>Meses buenos contra meses malos</h2>
+  <div class="grid2" id="buenosMalos"></div>
+  <div class="note">Los 3 meses de mayor y los 3 de menor ganancia % de los últimos 12. La columna Diferencia muestra qué cambia entre unos y otros.</div>
+  <h2>Cuánto vale un punto</h2>
+  <div class="card"><div class="scroll"><table id="tPunto"></table></div></div>
 </section>
 
 <section id="s-ventas">
@@ -148,6 +168,15 @@ tr.sel td{background:#222}
   <h2>Todos los cierres</h2>
   <div class="card"><div class="scroll"><table id="tFull"></table></div>
   <div class="note" id="notaTabla"></div></div>
+</section>
+
+<section id="s-calidad">
+  <h2>Qué tan confiable es cada dato</h2>
+  <div class="tiles" id="tilesCal"></div>
+  <h2>Venta de los cierres contra Justo</h2>
+  <div class="card"><div class="scroll"><table id="tVerif"></table></div><div class="note" id="notaVerif"></div></div>
+  <h2>De dónde sale cada cifra</h2>
+  <div class="card"><div class="scroll"><table id="tOrigen"></table></div></div>
 </section>
 
 </main>
@@ -198,6 +227,25 @@ const BASE = [
 // Avisos por mes que se muestran en pantalla (dato provisorio, etc.).
 const NOTAS = {
   'Noviembre 2026': 'Noviembre 2026 está cargado con los valores redondeados del resumen mensual ($0,1 M y un decimal). Se reemplazan por los exactos cuando esté el informe original.',
+};
+
+// Venta por local según Justo (ventas del POS y delivery, con IVA), tomada del
+// refresco de portal.blackchicken.tech. Sirve para verificar la venta de cada
+// cierre. Al cargar un mes nuevo, agregar aquí su venta de Justo: [BC1, BC2].
+const JUSTO = {
+  capturado:'2026-12-18',
+  meses:{
+    'Septiembre 2025':[124536021,43186980],'Octubre 2025':[152705752,51386562],'Noviembre 2025':[148846683,48140050],'Diciembre 2025':[136287980,43519583],
+    'Enero 2026':[138350814,47106695],'Febrero 2026':[127692913,44825639],'Marzo 2026':[162549691,57246182],'Abril 2026':[160695141,56856312],
+    'Mayo 2026':[154548332,49708724],'Junio 2026':[150747538,55561722],'Julio 2026':[159284861,53304337],'Agosto 2026':[167124768,58083518],
+    'Septiembre 2026':[142092812,56010499],'Octubre 2026':[161522381,60369219],'Noviembre 2026':[169858735,61565968],
+  },
+};
+// De dónde sale cada cierre. Lo que no está aquí viene del informe mensual original.
+const ORIGEN = {
+  'Febrero 2026':'Informe mensual · comisión y ganancia BC1 de la serie corregida',
+  'Septiembre 2026':'Informe mensual · comisión y ganancia BC1 de la serie corregida',
+  'Noviembre 2026':'Resumen mensual redondeado ($0,1 M y un decimal) — provisorio',
 };
 
 /*CALC*/
@@ -263,6 +311,57 @@ function alertas(D,i){
   const ord={bad:0,warn:1,ok:2};
   return out.sort((a,b)=>ord[a.sev]-ord[b.sev]);
 }
+// ── Verificación de la venta contra Justo ──
+const TOL_OK=0.5, TOL_MAX=3; // % de diferencia: calza / revisar / no calza
+function verificacion(D,J){
+  return D.map(d=>{const j=J.meses[d.mes];
+    const loc=[0,1].map(l=>{const v=venta(d,l);if(!j||v===null||!j[l])return null;
+      const dif=(v/j[l]-1)*100,a=Math.abs(dif);return{cierre:v,justo:j[l],dif,monto:v-j[l],est:a<=TOL_OK?'ok':a<=TOL_MAX?'warn':'bad'};});
+    return{mes:d.mes,con:!!j,loc};});
+}
+// ── Análisis ──
+// Año en curso contra los mismos meses del año anterior (solo meses con venta en los dos años).
+function anioContraAnio(D,i,loc){
+  const p=partes(D[i]);let v1=0,g1=0,v0=0,g0=0,n=0;
+  D.forEach((d,j)=>{const q=partes(d);if(q.y!==p.y||j>i)return;const k=idxAnio(D,j);if(k<0)return;
+    const locs=loc===2?[0,1]:[loc];
+    for(const l of locs){if(venta(d,l)===null||venta(D[k],l)===null)continue;v1+=venta(d,l);g1+=gan(d,l);v0+=venta(D[k],l);g0+=gan(D[k],l);if(l===locs[0])n++;}});
+  if(!n||!v0)return null;
+  return{n,v1,g1,v0,g0,m1:g1/v1*100,m0:g0/v0*100,dv:(v1/v0-1)*100,dg:g0?(g1/g0-1)*100:null};
+}
+// Cambio de la ganancia vs el mes anterior: cuánto viene de vender más o menos y cuánto del margen.
+function efectoGanancia(D,i,loc){
+  const ia=idxAnt(D,i);if(ia<0)return null;const a=D[ia],b=D[i];
+  if(venta(a,loc)===null||venta(b,loc)===null)return null;
+  const m0=gan(a,loc)/venta(a,loc),m1=gan(b,loc)/venta(b,loc);
+  return{total:gan(b,loc)-gan(a,loc),volumen:(venta(b,loc)-venta(a,loc))*m0,margen:venta(b,loc)*(m1-m0)};
+}
+// Base en pesos de cada porcentaje: costo de ventas y personal van sobre venta neta; comisión sobre venta con IVA.
+function basePeso(d,loc,k){const v=venta(d,loc);return v===null?null:(k==='d'?v:v/1.19);}
+// Oportunidades: promedio de los últimos 3 meses contra el promedio de los 3 mejores de los últimos 12.
+function oportunidades(D,i){
+  const out=[],L=['BC1','BC2'],N={c:'Costo de ventas',p:'Costo de personal',d:'Comisión de plataformas'};
+  for(const loc of[0,1])for(const k of['c','p','d']){
+    const u12=D.slice(Math.max(0,i-11),i+1).map(r=>({mes:r.mes,x:pct(r,loc,k)})).filter(o=>o.x!==null);
+    const u3=D.slice(Math.max(0,i-2),i+1).map(r=>pct(r,loc,k)).filter(x=>x!==null);
+    if(u12.length<6||u3.length<2||venta(D[i],loc)===null)continue;
+    const mej=[...u12].sort((a,b)=>a.x-b.x).slice(0,3);
+    const act=prom(u3),ref=prom(mej.map(o=>o.x)),gap=act-ref;
+    if(gap<0.3)continue;
+    out.push({local:L[loc],loc,k,nombre:N[k],act,ref,gap,meses:mej.map(o=>o.mes),monto:gap/100*basePeso(D[i],loc,k)});
+  }
+  return out.sort((a,b)=>b.monto-a.monto);
+}
+// Meses buenos contra malos: los 3 de mayor y los 3 de menor ganancia % de los últimos 12.
+function buenosMalos(D,i,loc){
+  const u=D.slice(Math.max(0,i-11),i+1).filter(r=>ganPct(r,loc)!==null);
+  if(u.length<8)return null;
+  const o=[...u].sort((a,b)=>ganPct(b,loc)-ganPct(a,loc)),top=o.slice(0,3),bot=o.slice(-3);
+  const f=(arr,fn)=>prom(arr.map(fn));
+  const filas=[['Ganancia % de la venta',r=>ganPct(r,loc)],['Venta ($ M)',r=>venta(r,loc)/1e6],['Costo de ventas %',r=>pct(r,loc,'c')],['Costo de personal %',r=>pct(r,loc,'p')],['Comisión %',r=>pct(r,loc,'d')]]
+    .map(([n,fn])=>({n,b:f(top,fn),m:f(bot,fn)}));
+  return{top:top.map(r=>r.mes),bot:bot.map(r=>r.mes),filas};
+}
 /*FIN-CALC*/
 
 // ══════════════════════════════════════════════
@@ -315,6 +414,7 @@ function pintarFijos(){
   document.getElementById('tFull').innerHTML=cab+DATA.map((d,i)=>`<tr data-i="${i}" class="num"><td>${d.mes}${NOTAS[d.mes]?' *':''}</td>`+
     [0,1].map(l=>`<td>${fPeso(venta(d,l))}</td><td>${fP(pct(d,l,'c'))}</td><td>${fP(pct(d,l,'p'))}</td><td>${fP(pct(d,l,'d'))}</td><td>${fPeso(gan(d,l))}</td><td>${fP(ganPct(d,l))}</td>`).join('')+
     `<td>${fPeso(venta(d,2))}</td><td>${fPeso(gan(d,2))}</td><td>${fP(ganPct(d,2))}</td></tr>`).join('');
+  pintarCalidad();
   document.getElementById('notaTabla').innerHTML='Venta con IVA. Ganancia % sobre venta con IVA. Costo de personal sobre venta neta de IVA, como en el informe. '+
     (Object.keys(NOTAS).length?'* '+Object.values(NOTAS).join(' '):'')+' Los cierres se cargan en el código (ver README): ya no se guardan meses en el navegador.';
 }
@@ -377,6 +477,73 @@ function pintarMes(){
   document.querySelectorAll('#tFull tr[data-i]').forEach(tr=>tr.classList.toggle('sel',Number(tr.dataset.i)===i));
 }
 
+const stTxt={ok:'<span class="st ok">▲ Calza</span>',warn:'<span class="st warn">● Revisar</span>',bad:'<span class="st bad">▼ No calza</span>'};
+function pintarCalidad(){
+  const V=verificacion(DATA,JUSTO),cel=V.flatMap(r=>r.loc.filter(Boolean)),okN=cel.filter(c=>c.est==='ok').length;
+  const con=V.filter(r=>r.con).length,prov=DATA.filter(d=>NOTAS[d.mes]).length;
+  const tile=(l,v,s)=>`<div class="tile"><div class="l">${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`;
+  document.getElementById('tilesCal').innerHTML=
+    tile('Meses con venta verificada',`${con} de ${DATA.length}`,con<DATA.length?`Sin dato de Justo: ${V.filter(r=>!r.con).map(r=>r.mes).slice(0,1)} a ${V.filter(r=>!r.con).map(r=>r.mes).slice(-1)}`:'Todos')+
+    tile('Ventas que calzan',`${okN} de ${cel.length}`,`Diferencia de hasta ${f1(TOL_OK)}% con Justo`)+
+    tile('Por revisar',String(cel.length-okN),cel.length-okN?'Ver filas marcadas':'Ninguna')+
+    tile('Meses provisorios',String(prov),prov?DATA.filter(d=>NOTAS[d.mes]).map(d=>d.mes).join(', '):'Ninguno');
+  const c=x=>x?`<td>${fPeso(x.cierre)}</td><td>${fPeso(x.justo)}</td><td class="${x.est==='ok'?'':'down'}">${x.dif>0?'+':x.dif<0?'−':''}${f1(Math.abs(x.dif),2)}%</td><td>${x.est==='ok'?'':(x.monto>0?'+':'−')+fPeso(Math.abs(x.monto)).slice(0)}</td><td>${stTxt[x.est]}</td>`:'<td>—</td><td>—</td><td>—</td><td></td><td><span class="st">Sin dato</span></td>';
+  document.getElementById('tVerif').innerHTML='<tr><th>Mes</th><th>BC1 cierre</th><th>BC1 Justo</th><th>Dif.</th><th>Dif. $</th><th>Estado</th><th>BC2 cierre</th><th>BC2 Justo</th><th>Dif.</th><th>Dif. $</th><th>Estado</th></tr>'+
+    [...V].reverse().map(r=>`<tr class="num"><td>${r.mes}</td>${c(r.loc[0])}${c(r.loc[1])}</tr>`).join('');
+  document.getElementById('notaVerif').textContent=`Venta de Justo tomada el ${JUSTO.capturado.split('-').reverse().join('-')} desde portal.blackchicken.tech. Calza: hasta ${f1(TOL_OK)}% de diferencia. Revisar: hasta ${TOL_MAX}%. No calza: más de ${TOL_MAX}%.`;
+  const orig=d=>ORIGEN[d.mes]||'Informe mensual original';
+  const falta=d=>{const f=[];if(d.bc1c===null)f.push('costo de ventas');if(d.bc1p===null)f.push('personal');if(d.bc1d===null)f.push('comisión');return f.length?'Sin '+f.join(', '):'Completo';};
+  document.getElementById('tOrigen').innerHTML='<tr><th>Dato</th><th style="text-align:left">Fuente</th><th style="text-align:left">Cómo se verifica</th></tr>'+
+    [['Venta','Informe mensual (venta con IVA)','Contra Justo, mes a mes (tabla de arriba)'],
+     ['Costo de ventas','Informe mensual: inventario inicial + compras − inventario final','No se puede verificar desde aquí: depende del conteo de inventario de cierre de mes'],
+     ['Costo de personal','Informe mensual: (sueldos + Previred) ÷ venta neta','No se puede verificar desde aquí. BC1 abril–agosto 2026 tiene dos series; se usa la de los informes originales'],
+     ['Comisión de plataformas','Informe mensual; cargada desde enero 2026','No se puede verificar desde aquí'],
+     ['Ganancia','Informe mensual','Solo consistencia: gastos + comisión + ganancia = 100 de la venta']]
+    .map(r=>`<tr><td>${r[0]}</td><td style="text-align:left;white-space:normal">${r[1]}</td><td style="text-align:left;white-space:normal">${r[2]}</td></tr>`).join('')+
+    '<tr><th>Mes</th><th style="text-align:left">Origen del cierre</th><th style="text-align:left">Datos</th></tr>'+
+    [...DATA].reverse().map(d=>`<tr><td>${d.mes}</td><td style="text-align:left;white-space:normal">${orig(d)}</td><td style="text-align:left">${falta(d)}</td></tr>`).join('');
+}
+
+function pintarAnalisis(){
+  const i=SEL,d=DATA[i],p=partes(d),ia=idxAnt(DATA,i),iy=idxAnio(DATA,i),L=['BC1','BC2','Los dos'];
+  const sg=(x,u)=>x===null||x===undefined?'—':(x>0?'+':x<0?'−':'')+f1(Math.abs(x))+u, sM=x=>x===null||x===undefined?'—':(x>0?'+':x<0?'−':'')+'$'+f1(Math.abs(x)/1e6)+' M';
+  const cl=(x,b=1)=>x===null||x===undefined||Math.abs(x)<0.05?'':(x>0)===(b>0)?'up':'down';
+  document.getElementById('tLectura').textContent='Lectura de '+d.mes.toLowerCase();
+  // Lectura
+  const ef=[0,1].map(l=>efectoGanancia(DATA,i,l)).filter(Boolean),eT=ef.reduce((a,e)=>({total:a.total+e.total,volumen:a.volumen+e.volumen,margen:a.margen+e.margen}),{total:0,volumen:0,margen:0});
+  const ya=anioContraAnio(DATA,i,2),op=oportunidades(DATA,i),tx=[];
+  tx.push(`<b>Resultado.</b> Venta de ${fM(venta(d,2))}`+(ia>=0?` (${sg(varPct(venta(d,2),venta(DATA[ia],2)),'%')} contra ${DATA[ia].mes.toLowerCase()}`+(iy>=0?`, ${sg(varPct(venta(d,2),venta(DATA[iy],2)),'%')} contra ${DATA[iy].mes.toLowerCase()}`:'')+')':'')+` y ganancia de ${fM(gan(d,2))}, ${fP(ganPct(d,2))} de la venta.`);
+  if(ef.length)tx.push(`<b>Qué la movió.</b> La ganancia ${eT.total>=0?'subió':'bajó'} ${fM(Math.abs(eT.total))} frente al mes anterior: ${sM(eT.volumen)} por venta y ${sM(eT.margen)} por margen.`+(eT.volumen>0&&eT.margen<0?' Se vendió más, pero cada peso vendido dejó menos.':eT.volumen<0&&eT.margen>0?' Se vendió menos, pero cada peso vendido dejó más.':''));
+  if(ya)tx.push(`<b>El año.</b> En ${ya.n} ${ya.n===1?'mes comparable':'meses comparables'} de ${p.y} la venta ${ya.dv>=0?'crece':'cae'} ${f1(Math.abs(ya.dv))}% y la ganancia ${ya.dg>=0?'crece':'cae'} ${f1(Math.abs(ya.dg))}% frente a ${p.y-1}: el margen pasó de ${fP(ya.m0)} a ${fP(ya.m1)}.`+(ya.dv>0&&ya.dg<0?` Con el margen de ${p.y-1}, esta venta habría dejado ${fM(ya.v1*ya.m0/100-ya.g1)} más.`:''));
+  if(op.length)tx.push(`<b>Dónde atacar.</b> La mayor diferencia medible es ${op[0].nombre.toLowerCase()} de ${op[0].local}: ${fP(op[0].act)} en los últimos 3 meses contra ${fP(op[0].ref)} en sus 3 mejores meses, unos ${fM(op[0].monto)} al mes. Las ${op.length} diferencias de la tabla suman ${fM(op.reduce((a,o)=>a+o.monto,0))} al mes.`);
+  document.getElementById('lectura').innerHTML=tx.map(t=>`<p style="margin:0 0 8px">${t}</p>`).join('');
+  // Año contra año
+  document.getElementById('tAnio').textContent=`${p.y} contra ${p.y-1} · mismos meses`;
+  document.getElementById('tAnioT').innerHTML=`<tr><th>Local</th><th>Meses</th><th>Venta ${p.y-1}</th><th>Venta ${p.y}</th><th>Var.</th><th>Ganancia ${p.y-1}</th><th>Ganancia ${p.y}</th><th>Var.</th><th>Margen ${p.y-1}</th><th>Margen ${p.y}</th><th>Dif.</th></tr>`+
+    [0,1,2].map(l=>{const a=anioContraAnio(DATA,i,l);if(!a)return`<tr><td>${L[l]}</td><td colspan="10" style="text-align:left">Sin meses comparables</td></tr>`;
+      return`<tr class="num"><td>${l===2?'<b>Los dos</b>':L[l]}</td><td>${a.n}</td><td>${fM(a.v0)}</td><td>${fM(a.v1)}</td><td class="${cl(a.dv)}">${sg(a.dv,'%')}</td><td>${fM(a.g0)}</td><td>${fM(a.g1)}</td><td class="${cl(a.dg)}">${sg(a.dg,'%')}</td><td>${fP(a.m0)}</td><td>${fP(a.m1)}</td><td class="${cl(a.m1-a.m0)}">${sg(a.m1-a.m0,' pts')}</td></tr>`;}).join('');
+  document.getElementById('notaAnio').textContent=`Solo meses con venta en los dos años (BC2 no tiene enero ${p.y-1}). La comisión y la ganancia de BC1 de ${p.y-1} vienen de los informes de ese año, sin la corrección que se aplicó a 2026.`;
+  // Efecto venta / margen
+  document.getElementById('tEfecto').innerHTML='<tr><th>Local</th><th>Ganancia mes anterior</th><th>Ganancia del mes</th><th>Cambio</th><th>Por venta</th><th>Por margen</th></tr>'+
+    [0,1].map(l=>{const e=efectoGanancia(DATA,i,l);if(!e)return'';return`<tr class="num"><td>${L[l]}</td><td>${fM(gan(DATA[ia],l))}</td><td>${fM(gan(d,l))}</td><td class="${cl(e.total)}">${sM(e.total)}</td><td class="${cl(e.volumen)}">${sM(e.volumen)}</td><td class="${cl(e.margen)}">${sM(e.margen)}</td></tr>`;}).join('')+
+    (ef.length?`<tr class="num"><td><b>Los dos</b></td><td><b>${fM(gan(DATA[ia],2))}</b></td><td><b>${fM(gan(d,2))}</b></td><td class="${cl(eT.total)}"><b>${sM(eT.total)}</b></td><td class="${cl(eT.volumen)}"><b>${sM(eT.volumen)}</b></td><td class="${cl(eT.margen)}"><b>${sM(eT.margen)}</b></td></tr>`:'<tr><td colspan="6" style="text-align:left">Sin mes anterior para comparar</td></tr>');
+  // Oportunidades
+  const corto=m=>{const q=m.split(' ');return q[0].slice(0,3).toLowerCase()+' '+q[1].slice(2);};
+  document.getElementById('tOport').innerHTML='<tr><th>Dónde</th><th>Últimos 3 meses</th><th>Sus 3 mejores meses</th><th>Diferencia</th><th>Vale al mes</th><th>Al año</th><th style="text-align:left">Cuándo lo logró</th></tr>'+
+    (op.length?op.map(o=>`<tr class="num"><td><span class="dot" style="background:${o.loc?BLUE:GOLD}"></span>${o.local} · ${o.nombre}</td><td>${fP(o.act)}</td><td>${fP(o.ref)}</td><td class="down">${f1(o.gap)} pts</td><td><b style="color:var(--title)">${fM(o.monto)}</b></td><td>${fM(o.monto*12)}</td><td style="text-align:left">${o.meses.map(corto).join(', ')}</td></tr>`).join('')+
+      `<tr class="num"><td><b>Total</b></td><td></td><td></td><td></td><td><b style="color:var(--title)">${fM(op.reduce((a,o)=>a+o.monto,0))}</b></td><td><b>${fM(op.reduce((a,o)=>a+o.monto,0)*12)}</b></td><td></td></tr>`
+      :'<tr><td colspan="7" style="text-align:left">Los últimos 3 meses están al nivel de los mejores del año en todos los indicadores.</td></tr>');
+  // Buenos vs malos
+  document.getElementById('buenosMalos').innerHTML=[0,1].map(l=>{const b=buenosMalos(DATA,i,l);
+    if(!b)return`<div class="card"><h3>${L[l]}</h3><div class="sub">Faltan meses para comparar</div></div>`;
+    return`<div class="card"><h3><span class="dot" style="background:${l?BLUE:GOLD}"></span>${L[l]}</h3><div class="sub">Buenos: ${b.top.map(corto).join(', ')} · Malos: ${b.bot.map(corto).join(', ')}</div>
+    <div class="scroll"><table><tr><th>Promedio</th><th>Meses buenos</th><th>Meses malos</th><th>Diferencia</th></tr>${b.filas.map((r,k)=>{const df=r.b!==null&&r.m!==null?r.m-r.b:null;
+      return`<tr class="num"><td>${r.n}</td><td>${f1(r.b)}</td><td>${f1(r.m)}</td><td class="${k<2?cl(df,1):cl(df,-1)}">${sg(df,k===1?'':' pts')}</td></tr>`;}).join('')}</table></div></div>`;}).join('');
+  // Valor de un punto
+  document.getElementById('tPunto').innerHTML='<tr><th>Un punto menos de…</th><th>BC1 al mes</th><th>BC1 al año</th><th>BC2 al mes</th><th>BC2 al año</th></tr>'+
+    [['Costo de ventas','c'],['Costo de personal','p'],['Comisión de plataformas','d']].map(([n,k])=>`<tr class="num"><td>${n}</td>`+[0,1].map(l=>{const b=basePeso(d,l,k);return b===null?'<td>—</td><td>—</td>':`<td>${fM(b/100)}</td><td>${fM(b/100*12)}</td>`;}).join('')+'</tr>').join('');
+}
+
 function exportCSV(){
   const h=['Mes','Venta BC1 (con IVA)','Costo ventas BC1 %','Personal BC1 %','Comision BC1 %','Ganancia BC1','Ganancia BC1 %','Venta BC2 (con IVA)','Costo ventas BC2 %','Personal BC2 %','Comision BC2 %','Ganancia BC2','Ganancia BC2 %','Venta total','Ganancia total','Ganancia total %'];
   const n=x=>x===null||x===undefined?'':(Math.round(x*100)/100);
@@ -389,7 +556,7 @@ function exportCSV(){
 const sel=document.getElementById('selMes');
 sel.innerHTML=DATA.map((d,i)=>`<option value="${i}">${d.mes}</option>`).reverse().join('');
 sel.value=String(SEL);
-sel.addEventListener('change',()=>{SEL=Number(sel.value);pintarMes();});
+sel.addEventListener('change',()=>{SEL=Number(sel.value);pintarMes();pintarAnalisis();});
 function irA(id){
   const b=document.querySelector('nav button[data-s="'+id+'"]');if(!b)return;
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
@@ -400,7 +567,7 @@ document.getElementById('nav').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   irA(b.dataset.s);try{history.replaceState(null,'','#'+b.dataset.s);}catch(x){}
 });
-try{pintarFijos();pintarMes();if(location.hash)irA(location.hash.slice(1));}catch(e){document.querySelector('main').insertAdjacentHTML('afterbegin','<div class="aviso">No se pudo dibujar el dashboard: '+String(e.message).replace(/</g,'&lt;')+'</div>');console.error(e);}
+try{pintarFijos();pintarMes();pintarAnalisis();if(location.hash)irA(location.hash.slice(1));}catch(e){document.querySelector('main').insertAdjacentHTML('afterbegin','<div class="aviso">No se pudo dibujar el dashboard: '+String(e.message).replace(/</g,'&lt;')+'</div>');console.error(e);}
 </script>
 <!-- BC-HOME v2: el logo de BlackChicken vuelve al portal (app.blackchicken.tech). No editar a mano. -->
 <script>

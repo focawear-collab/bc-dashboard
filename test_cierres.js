@@ -6,8 +6,10 @@ const base = html.match(/const BASE = \[[\s\S]*?\n\];/);
 assert(base, 'No se encontró const BASE (el portal también lo lee con ese nombre)');
 const calc = html.match(/\/\*CALC\*\/([\s\S]*?)\/\*FIN-CALC\*\//);
 assert(calc, 'No se encontró el bloque de cálculo');
-const { BASE, f } = new Function(base[0] + calc[1] +
-  ';return {BASE, f:{partes,venta,gan,ganPct,pct,meta,prom6,alertas,idxAnio}};')();
+const justo = html.match(/const JUSTO = \{[\s\S]*?\n\};/);
+assert(justo, 'No se encontró const JUSTO (venta de Justo para verificar los cierres)');
+const { BASE, JUSTO, f } = new Function(base[0] + justo[0] + calc[1] +
+  ';return {BASE, JUSTO, f:{partes,venta,gan,ganPct,pct,meta,prom6,alertas,idxAnio,verificacion,anioContraAnio,efectoGanancia,oportunidades,buenosMalos,TOL_MAX}};')();
 
 let n = 0; const ok = (c, m) => { assert(c, m); n++; };
 const CAMPOS = ['mes','bc1v','bc2v','bc1c','bc2c','bc1g','bc2g','bc1p','bc2p','bc1d','bc2d','bc1r','bc2r'];
@@ -38,5 +40,16 @@ const esperada = Math.max(BASE[i - 1].bc1v * 1.04, BASE[f.idxAnio(BASE, i)].bc1v
 ok(Math.abs(f.meta(BASE, i, 0) - esperada) < 1, 'Meta Modelo D BC1 mal calculada');
 ok(f.meta(BASE, 0, 0) === null, 'El primer mes no tiene meta');
 BASE.forEach((_, j) => ok(Array.isArray(f.alertas(BASE, j)), 'alertas() falla en ' + BASE[j].mes));
+// Verificación contra Justo: todo mes desde septiembre 2025 debe traer su venta de Justo
+const V = f.verificacion(BASE, JUSTO), desde = BASE.findIndex((d) => d.mes === 'Septiembre 2025');
+V.forEach((r, j) => {
+  if (j >= desde) ok(r.con, `${r.mes}: falta la venta de Justo en JUSTO.meses (se usa para verificar el cierre)`);
+  r.loc.forEach((c, l) => { if (c) ok(Math.abs(c.dif) <= f.TOL_MAX, `${r.mes}: la venta BC${l + 1} del cierre difiere ${c.dif.toFixed(2)}% de Justo (máximo ${f.TOL_MAX}%)`); });
+});
+// Análisis: no debe fallar en ningún mes y el efecto venta + margen debe sumar el cambio de ganancia
+BASE.forEach((_, j) => {
+  f.oportunidades(BASE, j); f.buenosMalos(BASE, j, 0); f.buenosMalos(BASE, j, 1); f.anioContraAnio(BASE, j, 2);
+  for (const l of [0, 1]) { const e = f.efectoGanancia(BASE, j, l); if (e) ok(Math.abs(e.volumen + e.margen - e.total) < 1, `${BASE[j].mes}: el efecto venta + margen no suma el cambio de ganancia`); }
+});
 ok(!/localStorage/.test(html.replace(/\/\/.*$/gm, '')), 'No se guardan meses en el navegador');
 console.log(`OK — ${BASE.length} meses (${BASE[0].mes} a ${BASE[BASE.length - 1].mes}), ${n} controles`);

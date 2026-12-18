@@ -8,8 +8,10 @@ const calc = html.match(/\/\*CALC\*\/([\s\S]*?)\/\*FIN-CALC\*\//);
 assert(calc, 'No se encontró el bloque de cálculo');
 const justo = html.match(/const JUSTO = \{[\s\S]*?\n\};/);
 assert(justo, 'No se encontró const JUSTO (venta de Justo para verificar los cierres)');
-const { BASE, JUSTO, f } = new Function(base[0] + justo[0] + calc[1] +
-  ';return {BASE, JUSTO, f:{partes,venta,gan,ganPct,pct,meta,prom6,alertas,idxAnio,verificacion,anioContraAnio,efectoGanancia,oportunidades,buenosMalos,TOL_MAX}};')();
+const eerr = html.match(/const EERR = \{[\s\S]*?\n\};/);
+assert(eerr, 'No se encontró const EERR (estado de resultados)');
+const { BASE, JUSTO, EERR, f } = new Function(base[0] + justo[0] + eerr[0] + calc[1] +
+  ';return {BASE, JUSTO, EERR, f:{contraContable,partes,venta,gan,ganPct,pct,meta,prom6,alertas,idxAnio,verificacion,anioContraAnio,efectoGanancia,oportunidades,buenosMalos,TOL_MAX}};')();
 
 let n = 0; const ok = (c, m) => { assert(c, m); n++; };
 const CAMPOS = ['mes','bc1v','bc2v','bc1c','bc2c','bc1g','bc2g','bc1p','bc2p','bc1d','bc2d','bc1r','bc2r'];
@@ -51,5 +53,19 @@ BASE.forEach((_, j) => {
   f.oportunidades(BASE, j); f.buenosMalos(BASE, j, 0); f.buenosMalos(BASE, j, 1); f.anioContraAnio(BASE, j, 2);
   for (const l of [0, 1]) { const e = f.efectoGanancia(BASE, j, l); if (e) ok(Math.abs(e.volumen + e.margen - e.total) < 1, `${BASE[j].mes}: el efecto venta + margen no suma el cambio de ganancia`); }
 });
+// Estado de resultados: cada mes cargado debe existir en BASE y cuadrar con sus propias cifras
+for (const [mes, e] of Object.entries(EERR)) {
+  const d = BASE.find((x) => x.mes === mes); ok(d, `EERR: ${mes} no existe en BASE`);
+  ['bc1', 'bc2'].forEach((k, l) => {
+    const x = e[k], calc = x.ventas - x.comision - x.costo - x.personal - x.arriendo - x.gastos;
+    ok(Math.abs(calc - x.ebitda) <= 0.25, `EERR ${mes} ${k}: las líneas suman ${calc.toFixed(1)} y el EBITDA dice ${x.ebitda}`);
+    ok(Math.abs(x.ventas - d[k + 'v'] / 1.19 / 1e6) <= 0.15, `EERR ${mes} ${k}: la venta neta no calza con la venta del cierre ÷ 1,19`);
+  });
+  const p = e.puente;
+  ok(Math.abs(p.ganancia + p.f29 + p.credito + p.iva - p.ebitda) <= 0.15, `EERR ${mes}: el puente no llega al EBITDA`);
+  ok(Math.abs(e.bc1.ebitda + e.bc2.ebitda - p.ebitda) <= 0.15, `EERR ${mes}: EBITDA de los locales no suma el total`);
+  ok(Math.abs(p.ganancia - (d.bc1g + d.bc2g) / 1e6) <= 0.15, `EERR ${mes}: la ganancia del puente no calza con la del cierre`);
+  ok(Array.isArray(f.contraContable(d, EERR)), 'contraContable falla');
+}
 ok(!/localStorage/.test(html.replace(/\/\/.*$/gm, '')), 'No se guardan meses en el navegador');
 console.log(`OK — ${BASE.length} meses (${BASE[0].mes} a ${BASE[BASE.length - 1].mes}), ${n} controles`);
